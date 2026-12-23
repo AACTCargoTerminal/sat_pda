@@ -50,60 +50,107 @@ class IMPORT_CARGO_IN_Model: ViewModel() {
 
     val ynList = listOf<String>("N","Y")
 
+    private var lookupJob: Job? = null
+    private var lookupCargoNo = ""
 
     private var savedPcs = ""
     private var savedWt = ""
 
-
     fun setInfo() {
+        val requestSid = cargoSid
+        val requestCargoNo = cargoNo.value.orEmpty()
 
-        viewModelScope.launch {
+        if (requestSid.isEmpty()) {
+            return
+        }
+
+        val previousJob = lookupJob
+        lookupCargoNo = requestCargoNo
+        setClearAll(skipCargoNo = true)
+
+        lookupJob = viewModelScope.launch {
+            previousJob?.cancel()
+            previousJob?.join()
+
             Common.loadingOn(coroutineContext[Job])
+            try {
+                val ret = api.getPWM_CARGO_STOCK_M020_001(requestSid)
 
-            val ret = api.getPWM_CARGO_STOCK_M020_001(cargoSid)
+                if (coroutineContext[Job]?.isActive != true ||
+                    cargoNo.value.orEmpty() != requestCargoNo) {
+                    return@launch
+                }
 
-            when(ret) {
-                is Result.Error -> Common.sendError(ret.message)
-                is Result.Success<DataTable> -> {
-                    val data = ret.data.table
-                    if (Util.getTableCell(0,data[0],"COL1") =="OK") {
-
-                        setInfoFromDataSet(data)
-
-                    }else {
-                        Common.sendError(Util.getTableCell(0,data[0],"COL2"))
+                when (ret) {
+                    is Result.Error -> Common.sendError(ret.message)
+                    is Result.Success<DataTable> -> {
+                        val data = ret.data.table
+                        if (Util.getTableCell(0, data[0], "COL1") == "OK") {
+                            if (Util.getTableCell(0, data[1], "CARGO_CONTROL_SID").isBlank()) {
+                                Common.sendError("조회된 화물 정보가 없습니다.")
+                            } else {
+                                setInfoFromDataSet(data)
+                            }
+                        } else {
+                            Common.sendError(Util.getTableCell(0, data[0], "COL2"))
+                        }
                     }
                 }
+            } finally {
+                Common.loadingOff()
             }
-            Common.loadingOff()
         }
     }
 
     fun setInfoByNo() {
-        viewModelScope.launch {
+        val requestCargoNo = cargoNo.value.orEmpty()
+
+        if (requestCargoNo.isEmpty()) {
+            return
+        }
+
+        if (lookupJob?.isActive == true && lookupCargoNo == requestCargoNo) {
+            return
+        }
+
+        val previousJob = lookupJob
+        lookupCargoNo = requestCargoNo
+        setClearAll(skipCargoNo = true)
+
+        lookupJob = viewModelScope.launch {
+            previousJob?.cancel()
+            previousJob?.join()
+
             Common.loadingOn(coroutineContext[Job])
+            try {
+                val ret = api.getPWM_CARGO_STOCK_M020_001_BY_NO(requestCargoNo)
 
-            val ret = api.getPWM_CARGO_STOCK_M020_001_BY_NO(cargoNo.value)
+                if (coroutineContext[Job]?.isActive != true || cargoNo.value.orEmpty() != requestCargoNo) {
+                    return@launch
+                }
 
-            when(ret) {
-                is Result.Error -> Common.sendError(ret.message)
-                is Result.Success<DataTable> -> {
-                    val data = ret.data.table
-                    if (Util.getTableCell(0,data[0],"COL1")=="OK") {
-
-                        setInfoFromDataSet(data)
-
-                    } else {
-                        Common.sendError(Util.getTableCell(0,data[0],"COL2"))
+                when (ret) {
+                    is Result.Error -> Common.sendError(ret.message)
+                    is Result.Success<DataTable> -> {
+                        val data = ret.data.table
+                        if (Util.getTableCell(0, data[0], "COL1") == "OK") {
+                            if (Util.getTableCell(0, data[1], "CARGO_CONTROL_SID").isBlank()) {
+                                Common.sendError("조회된 화물 정보가 없습니다.")
+                            } else {
+                                setInfoFromDataSet(data)
+                            }
+                        } else {
+                            Common.sendError(Util.getTableCell(0, data[0], "COL2"))
+                        }
                     }
                 }
+            } finally {
+                Common.loadingOff()
             }
-
-            Common.loadingOff()
         }
     }
 
-    fun saveClick() {
+    fun saveClick(callback: () -> Unit) {
 
         if (cargoSid.isEmpty()){
             Common.sendError("입고처리 화물이 조회되지 않았습니다.")
@@ -157,9 +204,11 @@ class IMPORT_CARGO_IN_Model: ViewModel() {
                     val data1 = ret2.data.table
                     if (Util.getTableCell(0,data1[0],"COL1") == "OK") {
                         Common.suc.value = "저장완료"
-                        Common.getStack()
+                        Common.loadingOff()
+                        callback()
+                        return@launch
                     } else {
-                        Common.sendError(Util.getTableCell(0,data1[0],"COL2"))
+                        Common.sendError(Util.getTableCell(0, data1[0], "COL2"))
                     }
                 }
             }
@@ -199,7 +248,7 @@ class IMPORT_CARGO_IN_Model: ViewModel() {
                     row.row["CODE_CODE"]?.toString() ?: ""
                 }.filter { it.isNotEmpty() }
 
-                rackNoList.value = rackCodes
+                rackNoList.value = listOf("") + rackCodes
             } ?: run {
                 rackNoList.value = emptyList()
             }
@@ -239,9 +288,13 @@ class IMPORT_CARGO_IN_Model: ViewModel() {
     }
 
     fun setClearAll(skipCargoNo: Boolean = false) {
-        if (!skipCargoNo) cargoNo.value =""
+
+        if (!skipCargoNo) {
+            cargoNo.value = ""
+        }
 
         cargoSid = ""
+        scheduleSid = ""
         mawb.value = ""
         hawb.value = ""
         fltDate.value = ""
@@ -253,16 +306,16 @@ class IMPORT_CARGO_IN_Model: ViewModel() {
         status.value = ""
         location.value = ""
         rackNo.value = ""
-        scheduleSid = ""
+
         assign.value = ""
         unLoadCode.value = ""
         cargoDes.value = ""
-        ediFlag.value = ""
-        spFlag.value = ""
+
+        ediFlag.value = "N"
+        spFlag.value = "N"
+
         savedPcs = ""
         savedWt = ""
     }
-
-
 
 }
