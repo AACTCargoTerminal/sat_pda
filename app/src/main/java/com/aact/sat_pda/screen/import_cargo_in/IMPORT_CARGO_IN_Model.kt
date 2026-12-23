@@ -248,7 +248,7 @@ class IMPORT_CARGO_IN_Model: ViewModel() {
                     row.row["CODE_CODE"]?.toString() ?: ""
                 }.filter { it.isNotEmpty() }
 
-                rackNoList.value = listOf("") + rackCodes
+                rackNoList.value = rackCodes
             } ?: run {
                 rackNoList.value = emptyList()
             }
@@ -305,7 +305,6 @@ class IMPORT_CARGO_IN_Model: ViewModel() {
         workWt.value = ""
         status.value = ""
         location.value = ""
-        rackNo.value = ""
 
         assign.value = ""
         unLoadCode.value = ""
