@@ -10,11 +10,14 @@ import com.aact.sat_pda.appconfig.Route
 import com.aact.sat_pda.databinding.FragmentImportCargoInBinding
 import com.aact.sat_pda.screen.BaseFragment
 
-class IMPORT_CARGO_IN_Fragment: BaseFragment() {
+class IMPORT_CARGO_IN_Fragment : BaseFragment() {
     private var _binding: FragmentImportCargoInBinding? = null
     private val binding get() = _binding!!
     private val cargoInModel: IMPORT_CARGO_IN_Model by lazy {IMPORT_CARGO_IN_Model()}
 
+    private var isInitialized = false
+    private var lastCargoNo = ""
+    private var returnAfterSave = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -82,8 +85,8 @@ class IMPORT_CARGO_IN_Fragment: BaseFragment() {
         cargoInModel.location.observe(viewLifecycleOwner) { loc ->
             val list = cargoInModel.locationList.value ?: return@observe
             if (list.isNotEmpty()) {
-                val idx = list.indexOf(loc ?: "")
-                if (idx >= 0) binding.location.combo.setSelection(idx)
+                val idx = list.indexOf(loc.orEmpty())
+                binding.location.combo.setSelection(if (idx >= 0) idx else 0)
             }
         }
 
@@ -94,12 +97,37 @@ class IMPORT_CARGO_IN_Fragment: BaseFragment() {
                     view = binding.RackNo.combo,
                     list = racks
                 ) { cargoInModel.rackNo.postValue(it)}
+                val idx = racks.indexOf(cargoInModel.rackNo.value.orEmpty())
+                binding.RackNo.combo.setSelection(if (idx >= 0) idx else 0)
             }
         }
 
-        cargoInModel.cargoNo.observe(viewLifecycleOwner) {
-            if (it.length == 19) {
+        cargoInModel.rackNo.observe(viewLifecycleOwner) { rack ->
+            val list = cargoInModel.rackNoList.value ?: return@observe
+            if (list.isNotEmpty()) {
+                val idx = list.indexOf(rack.orEmpty())
+                binding.RackNo.combo.setSelection(if (idx >= 0) idx else 0)
+            }
+        }
+
+        cargoInModel.cargoNo.observe(viewLifecycleOwner) { cargoNo ->
+
+            val currentCargoNo = cargoNo.orEmpty()
+
+            if (!isInitialized) {
+                return@observe
+            }
+
+            if (lastCargoNo == currentCargoNo) {
+                return@observe
+            }
+
+            lastCargoNo = currentCargoNo
+
+            if (currentCargoNo.length == 19) {
                 cargoInModel.setInfoByNo()
+            } else {
+                cargoInModel.setClearAll(skipCargoNo = true)
             }
         }
 
@@ -111,13 +139,12 @@ class IMPORT_CARGO_IN_Fragment: BaseFragment() {
             cargoInModel.spFlag.value = it
         }
 
-
         action.doneAction(binding.cargoNo.editText) {
             if (keboardFlag) {
                 keyboardCtl()
             }
 
-            val cargoNo = cargoInModel.cargoNo.value ?: ""
+            val cargoNo = cargoInModel.cargoNo.value.orEmpty()
             if (cargoNo.isNotEmpty()) {
                 cargoInModel.setInfoByNo()
             }
@@ -132,34 +159,54 @@ class IMPORT_CARGO_IN_Fragment: BaseFragment() {
     override fun onStart() {
         super.onStart()
 
-        val param = Common.route.value.params
-        if (param.isNotEmpty()) {
-            param.forEach {
-                when(it.first) {
-                    "CARGO_CONTROL_SID" -> cargoInModel.cargoSid = it.second
-                    "CARGO_CONTROL_NO" -> cargoInModel.cargoNo.value = it.second
-                }
-            }
-        }
+        if (!isInitialized) {
 
-        when {
-            cargoInModel.cargoSid.isNotEmpty() -> {
-                if (cargoInModel.mawb.value.isNullOrEmpty()) {
-                    cargoInModel.setInfo()
-                }
-                binding.location.combo.requestFocus()
+            val previousRoute = Common.backList.lastOrNull()
+            returnAfterSave = when (previousRoute) {
+                Route.ImportInfo,
+                Route.ImportBD,
+                Route.ImportBDWithNo,
+                Route.ImportInfoList -> true
+                else -> false
             }
-            !cargoInModel.cargoNo.value.isNullOrEmpty() -> {
-                if (cargoInModel.mawb.value.isNullOrEmpty()) {
+
+            val params = if (previousRoute == Route.Menu) {
+                emptyList()
+            } else {
+                Common.route.value.params
+            }
+            val cargoSid = params.find { it.first == "CARGO_CONTROL_SID" }?.second ?: ""
+            val cargoNo = params.find { it.first == "CARGO_CONTROL_NO" }?.second ?: ""
+
+            // 기존 정보 초기화
+            cargoInModel.setClearAll()
+
+            // 자동 조회 중복 방지를 위해 먼저 기록
+            lastCargoNo = cargoNo
+
+            // 전달받은 화물 정보 설정
+            cargoInModel.cargoSid = cargoSid
+            cargoInModel.cargoNo.value = cargoNo
+
+            isInitialized = true
+
+            when {
+
+                cargoNo.isNotEmpty() -> {
                     cargoInModel.setInfoByNo()
+                    binding.location.combo.requestFocus()
                 }
-                binding.location.combo.requestFocus()
-            }
-            else -> {
-                binding.cargoNo.editText.requestFocus()
+
+                cargoSid.isNotEmpty() -> {
+                    cargoInModel.setInfo()
+                    binding.location.combo.requestFocus()
+                }
+
+                else -> {
+                    binding.cargoNo.editText.requestFocus()
+                }
             }
         }
-
 
         val route = Common.route.value.bottomItems()
         for (item in route) {
@@ -179,7 +226,26 @@ class IMPORT_CARGO_IN_Fragment: BaseFragment() {
                             Common.sendError("입고위치, RackNo를 확인하십시오")
                             return
                         }
-                        cargoInModel.saveClick()
+                        cargoInModel.saveClick {
+                            if (_binding == null || Common.route.value != Route.ImportCargoIn) {
+                                return@saveClick
+                            }
+
+                            if (returnAfterSave) {
+                                Common.getStack()
+                            } else {
+                                cargoInModel.setClearAll(skipCargoNo = true)
+                                lastCargoNo = cargoInModel.cargoNo.value.orEmpty()
+
+                                val cargoNo = binding.cargoNo.editText
+                                cargoNo.post {
+                                    if (_binding?.cargoNo?.editText === cargoNo) {
+                                        cargoNo.requestFocus()
+                                        cargoNo.selectAll()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -192,7 +258,6 @@ class IMPORT_CARGO_IN_Fragment: BaseFragment() {
                             Common.sendError("화물번호가 입력이 안되었습니다.")
                             return
                         }
-
 
                         val params = listOf(
                             Pair("CARGO_CONTROL_SID", cargoInModel.cargoSid),
@@ -222,12 +287,14 @@ class IMPORT_CARGO_IN_Fragment: BaseFragment() {
                     }
                 }
 
-
                 else -> null
             }
         }
 
     }
 
-
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
 }
